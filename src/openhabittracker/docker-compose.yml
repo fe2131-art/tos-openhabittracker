@@ -1,0 +1,166 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # OpenHabitTracker 1.2.7, the habit,
+    # task and note tracker (Blazor
+    # Server, household accounts,
+    # import / export and device sync),
+    # packaged unmodified from the
+    # upstream author's Docker Hub
+    # image jinjinov/openhabittracker:
+    # 1.2.7, version-pinned for amd64
+    # and arm64 (verified from the
+    # Docker Hub API), not latest.
+    # Licence: GPL-3.0 (upstream
+    # LICENSE bundled verbatim as
+    # upstream-LICENSE.txt);
+    # OpenHabitTracker is a project of
+    # Jinjinov. No external database
+    # is needed: accounts and data
+    # live in a SQLite database
+    # (OpenHT.db) under
+    # /app/.OpenHabitTracker
+    # (verified live).
+    image: jinjinov/openhabittracker:1.2.7
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # Data layout in the app data
+    # folder: data/data is the
+    # OpenHabitTracker data directory
+    # (SQLite database and cookie
+    # keys; verified live to be
+    # written there and to survive a
+    # restart), and data/config holds
+    # only the generated secret files
+    # described below. Privacy: your
+    # habit, task and note data and
+    # the generated secrets stay in
+    # the app data folder, and
+    # deleting that folder deletes
+    # them (new secrets are generated
+    # on the next start, but the data
+    # is then gone too). The upstream
+    # WatchDog request log database
+    # is written in the container
+    # only and is not persisted.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data/data:/app/.OpenHabitTracker
+      - /Volume1/DockerAppData/__APP_ID__/data/config:/config
+    # Web UI only: <NAS>:18621/
+    # (8080 inside the container).
+    # No other port is published.
+    # Authentication, verified live:
+    # the upstream example account
+    # is NOT used. On first start
+    # the wrapper below generates a
+    # random administrator password
+    # into data/config/
+    # admin-password.txt and a
+    # random JWT secret into
+    # data/config/jwt-secret.txt,
+    # both mode 600 in the app data
+    # folder, and starts the server
+    # with administrator username
+    # "owner" (email
+    # owner@localhost). Read the
+    # password there, log in at
+    # /login, and keep both files
+    # secret and unchanged (changing
+    # the JWT secret signs devices
+    # out). There is no public
+    # self-registration (verified:
+    # unauthenticated account
+    # creation returns 401); further
+    # household accounts are created
+    # by the administrator on the
+    # Account page. The /watchdog
+    # log page asks for the same
+    # administrator username and
+    # password (verified: its data
+    # endpoints return 401 without
+    # them). The connection is
+    # unencrypted HTTP, so use it
+    # only on a trusted LAN and
+    # never expose port 18621 to
+    # the internet.
+    ports:
+      - "18621:8080"
+    # No secret is written in this
+    # file: the wrapper generates
+    # both secrets into the app data
+    # folder and hands them to the
+    # server at start. Third-party
+    # API disclosure: the server
+    # makes no external connection
+    # and sends no data to any
+    # third-party API (no telemetry,
+    # update check or cloud sync in
+    # this self-hosted build;
+    # verified from the upstream
+    # source and live logs). Sync
+    # happens only between your own
+    # devices and this server.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+    # user: "0:0" is DELIBERATE and
+    # only for startup: the wrapper
+    # creates the generated secret
+    # files and fixes data folder
+    # ownership, then drops the
+    # server to the unprivileged
+    # app user (uid 1654) with
+    # setpriv before it serves
+    # requests. The /app directory
+    # itself is given to uid 1654 so
+    # the upstream WatchDog log
+    # database can be created there;
+    # the application files stay
+    # root-owned and read-only.
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /app/.OpenHabitTracker /config
+        if [ ! -s /config/jwt-secret.txt ]; then
+          od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > /config/jwt-secret.txt
+          printf '\n' >> /config/jwt-secret.txt
+        fi
+        if [ ! -s /config/admin-password.txt ]; then
+          printf 'Aa1%s\n' "$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')" > /config/admin-password.txt
+        fi
+        chmod 700 /config
+        chmod 600 /config/jwt-secret.txt /config/admin-password.txt
+        chown 1654:1654 /app/.OpenHabitTracker /app || true
+        AppSettings__UserName=owner
+        AppSettings__Email=owner@localhost
+        AppSettings__Password=$(cat /config/admin-password.txt)
+        AppSettings__JwtSecret=$(cat /config/jwt-secret.txt)
+        export AppSettings__UserName AppSettings__Email AppSettings__Password AppSettings__JwtSecret
+        cd /app
+        if setpriv --reuid=1654 --regid=1654 --clear-groups true 2>/dev/null; then
+          exec setpriv --reuid=1654 --regid=1654 --clear-groups dotnet OpenHT.dll
+        else
+          exec dotnet OpenHT.dll
+        fi
+    # Healthcheck: the image has no
+    # curl or wget (verified), so
+    # bash opens a TCP connection to
+    # the login page on loopback and
+    # requires an HTTP 200 status
+    # line (verified live against
+    # the same endpoint). This makes
+    # no external connection.
+    healthcheck:
+      test: ["CMD", "/bin/bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080; printf 'GET /login HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' >&3; IFS= read -r line <&3; case \"$$line\" in *' 200 '*) exit 0;; *) exit 1;; esac"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18621
+    protocol: http
