@@ -103,21 +103,19 @@ services:
     # devices and this server.
     environment:
       - TZ=${TZ:-Asia/Shanghai}
-    # user: "0:0" is DELIBERATE and
-    # only for startup: the wrapper
-    # creates the generated secret
-    # files and fixes data folder
-    # ownership, then drops the
-    # server to the unprivileged
-    # app user (uid 1654) with
-    # setpriv before it serves
-    # requests. The /app directory
-    # itself is given to uid 1654 so
-    # the upstream WatchDog log
-    # database can be created there;
-    # the application files stay
-    # root-owned and read-only.
-    user: "0:0"
+    # Non-root (V1 rectification):
+    # the wrapper creates the
+    # generated secret files in
+    # the app data folder (which
+    # the installer gives to uid
+    # 1654) and the server runs
+    # as the unprivileged app
+    # user (uid 1654), never as
+    # root. The WatchDog log
+    # database is written inside
+    # the container only and is
+    # not persisted.
+    user: "1654:1654"
     entrypoint:
       - /bin/sh
       - -c
@@ -133,7 +131,6 @@ services:
         fi
         chmod 700 /config
         chmod 600 /config/jwt-secret.txt /config/admin-password.txt
-        chown 1654:1654 /app/.OpenHabitTracker /app || true
         AppSettings__UserName=owner
         AppSettings__Email=owner@localhost
         AppSettings__Password=$(cat /config/admin-password.txt)
